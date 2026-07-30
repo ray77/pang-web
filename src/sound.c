@@ -13,6 +13,7 @@ static const char* const sound_path[kSound_COUNT] = {
   [kSound_GameOver] = "romdisk/game_over.wav",
   [kSound_Shoot] = "romdisk/shoot.wav",
   [kSound_BallPop] = "romdisk/ball_pop.wav",
+  [kSound_Ough] = "romdisk/ough.wav",
 };
 
 static Sound sounds[kSound_COUNT] = {0};

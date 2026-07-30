@@ -120,6 +120,7 @@ typedef struct sjoueur
   int bonus_life_level;
   int bonus_protection;
   int bonus_protection_timer;
+  int micro_hits; /* body hits absorbed from MICRO balls (6th one kills) */
 
   int en_descente;
 } joueur;

@@ -4,9 +4,12 @@
 #include <unistd.h>
 
 #include <SDL.h>
-#include <SDL2_rotozoom.h>
 #include <SDL_image.h>
 #include <SDL_mixer.h>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "gfx.h"
 #include "structures.h"
@@ -119,17 +122,25 @@ initGfxEngine(void)
   stick = SDL_JoystickOpen(0);
   fprintf(stdout, "Found %d joysticks\n", SDL_NumJoysticks());
 
+#ifndef __EMSCRIPTEN__
+  /* On the web, main() returns immediately (emscripten_set_main_loop with
+     simulate_infinite_loop=0) while the render loop keeps running via
+     requestAnimationFrame. An atexit(SDL_Quit) would fire on that return
+     and tear down the renderer/GL context, blacking out the canvas. */
   atexit(SDL_Quit);
+#endif
 
-  window = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, 320, 240, SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_UTILITY);
-
-  renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC);
-  SDL_RenderSetLogicalSize(renderer, 320, 240);
+  /* Canonical Emscripten SDL2 present path: window+renderer+streaming
+     texture. Each frame the game renders into `screen` (ARGB surface);
+     present_frame() uploads it to the texture and RenderCopy's it to the
+     canvas. NB: do NOT call SDL_RenderSetLogicalSize here — with a logical
+     size SDL renders into an offscreen FBO and the canvas stayed black. */
+  SDL_CreateWindowAndRenderer(320, 240, SDL_WINDOW_SHOWN, &window, &renderer);
   SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
 
   texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 320, 240);
 
-  screen = SDL_CreateRGBSurface(0, 320, 240, 32, 0, 0, 0, 0);
+  screen = SDL_CreateRGBSurfaceWithFormat(0, 320, 240, 32, SDL_PIXELFORMAT_ARGB8888);
 
   SDL_ShowCursor(0);
   if (screen == NULL)
@@ -142,7 +153,7 @@ initGfxEngine(void)
 void
 present_frame(void)
 {
-  SDL_UpdateTexture(texture, NULL, screen->pixels, sizeof(Uint32) * 320);
+  SDL_UpdateTexture(texture, NULL, screen->pixels, screen->pitch);
   SDL_RenderClear(renderer);
   SDL_RenderCopy(renderer, texture, NULL, NULL);
   SDL_RenderPresent(renderer);
@@ -197,6 +208,7 @@ checkController(void)
         break;
 
       case SDLK_c:
+      case SDLK_SPACE:
         keyAction1 = 1;
         break;
 
@@ -228,6 +240,24 @@ checkController(void)
     switch (event.type)
     {
       case SDL_KEYDOWN:
+#ifdef __EMSCRIPTEN__
+        /* Sonde: was SDL wirklich liefert, ablesbar ueber ?keys in der Seite. */
+        EM_ASM({ (window.__sdl = window.__sdl || []).push('dn sym=' + $0 + ' sc=' + $1);
+                 if (window.__sdl.length > 8) window.__sdl.shift(); },
+               (int) event.key.keysym.sym, (int) event.key.keysym.scancode);
+#endif
+        /* Pfeile zusaetzlich ueber den SCANCODE: Safari kam hier mit sauberen
+           Browser-Ereignissen an, aber die Bewegung blieb aus - links/rechts
+           gingen irgendwo zwischen Ereignis und sym-Feld verloren. Der Scancode
+           ist die rohe Taste, unabhaengig von Belegung und Browser. */
+        switch (event.key.keysym.scancode)
+        {
+          case SDL_SCANCODE_LEFT:  keyLeft = 1;  break;
+          case SDL_SCANCODE_RIGHT: keyRight = 1; break;
+          case SDL_SCANCODE_UP:    keyUp = 1;    break;
+          case SDL_SCANCODE_DOWN:  keyDown = 1;  break;
+          default: break;
+        }
         switch (event.key.keysym.sym)
         {
           case SDLK_f:
@@ -241,6 +271,19 @@ checkController(void)
         break;
 
       case SDL_KEYUP:
+#ifdef __EMSCRIPTEN__
+        EM_ASM({ (window.__sdl = window.__sdl || []).push('up sym=' + $0 + ' sc=' + $1);
+                 if (window.__sdl.length > 8) window.__sdl.shift(); },
+               (int) event.key.keysym.sym, (int) event.key.keysym.scancode);
+#endif
+        switch (event.key.keysym.scancode)
+        {
+          case SDL_SCANCODE_LEFT:  keyLeft = 0;  break;
+          case SDL_SCANCODE_RIGHT: keyRight = 0; break;
+          case SDL_SCANCODE_UP:    keyUp = 0;    break;
+          case SDL_SCANCODE_DOWN:  keyDown = 0;  break;
+          default: break;
+        }
         switch (event.key.keysym.sym)
         {
           case SDLK_LEFT:
@@ -260,6 +303,7 @@ checkController(void)
             break;
 
           case SDLK_c:
+          case SDLK_SPACE:
             keyAction1 = 0;
             break;
 

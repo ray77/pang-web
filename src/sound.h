@@ -20,6 +20,7 @@ enum eSound
   kSound_GameOver,
   kSound_Shoot,
   kSound_BallPop,
+  kSound_Ough,
   kSound_COUNT,
 };
 typedef enum eSound eSound;

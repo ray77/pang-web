@@ -7,7 +7,11 @@
 #include <SDL.h>
 
 #define MAX_SPRITE 500
-#define MAX_IMAGE 30
+/* Must exceed the highest image index: ANIM_LADDER2 is 31 (structures.h).
+   Upstream had 30, so getImage(ANIM_LADDER1/2) wrote past imageBank[] and
+   freed a wild pointer — heap corruption that invalidated the SDL renderer
+   under Emscripten. */
+#define MAX_IMAGE 40
 #define MAX_TILE 500
 #define MAX_MAP 2
 #define MAX_MAP_WIDTH 100

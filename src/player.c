@@ -34,6 +34,7 @@ initPlayer(void)
   player.hbox = 28; /* Hauteur et largeur de la boite de collision */
   player.lbox = 18;
   player.nblive = 3;
+  player.micro_hits = 0;
   player.weapon = WEAPON_NORMAL_SHOOT;
   player.score = 0;
   player.nbtir = 0; /* Nombre de tir en cours ... */
@@ -57,6 +58,7 @@ initPlayer(void)
 void
 reInitPlayer(void)
 {
+  player.micro_hits = 0;
   player.posx = 150;
   player.posy = (200 - 32);
   player.xbox = 4;
@@ -352,9 +354,21 @@ updatePlayer(void)
             // si on est pas deja mort
             else if (gbl_evt != EVT_LOOSE_LIFE)
             {
-              gbl_evt = EVT_LOOSE_LIFE;
-              sound_etat = 0;
-              player.nblive -= 1;
+              /* arcade4ever: the tiny MICRO balls sting instead of kill —
+                 they pop on your body (same as the shield bonus) and only
+                 the fourth hit in one life costs it. Bigger balls stay
+                 lethal on first contact. */
+              if ((ball[i].type == MICRO) && (player.micro_hits < 5))
+              {
+                player.micro_hits++;
+                explodeABall(i);
+              }
+              else
+              {
+                gbl_evt = EVT_LOOSE_LIFE;
+                sound_etat = 0;
+                player.nblive -= 1;
+              }
             }
           }
         }

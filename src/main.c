@@ -3,6 +3,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include "ball.h"
 #include "bonus.h"
 #include "gfx.h"
@@ -132,12 +136,21 @@ showfps(void)
   showScore(strframespersecond, 10, 10);
 }
 
-static void
-game(void)
-{
-  int nbBall = 0;
-  int pause = 0;
+/* ============================================================
+ * Emscripten port: the original nested blocking game loop was split
+ * into game_init() (run once) + game_frame() (run once per browser
+ * animation frame via emscripten_set_main_loop). The blocking spin
+ * waits (title/pause/next-level/game-over/lose-life) became explicit
+ * sub-states driven one step per frame. Native builds run the same
+ * game_frame() in a plain while(!g_quit) loop, so behaviour matches.
+ * ============================================================ */
 
+static int nbBall = 0;
+static int pause = 0;
+
+static void
+game_init(void)
+{
   gbl_evt = EVT_TITLE;
 
   srand(36547); /* seed random numbers */
@@ -151,6 +164,7 @@ game(void)
   sound_load(kSound_GameOver);
   sound_load(kSound_Shoot);
   sound_load(kSound_BallPop);
+  sound_load(kSound_Ough);
 
   loadBmp("romdisk/sprites.png", 1);
 
@@ -183,229 +197,118 @@ game(void)
   initPlayer();
   initLadders();
   initShoot();
+}
 
-  // XXX: Game loop
-  while (!g_quit)
+static void
+game_frame(void)
+{
+  static int prev_evt = -999;
+  static int wait_phase = 0;   /* 0 = waiting for keyAction1 press, 1 = release */
+  static int anim_cpt = 0;
+  static int pause_key_prev = 0;
+
+  int entering = (gbl_evt != prev_evt);
+  prev_evt = gbl_evt;
+
+  /* ---- TITLE ---------------------------------------------------- */
+  if (gbl_evt == EVT_TITLE)
   {
-    if (gbl_evt == EVT_TITLE)
+    if (entering)
     {
       releaseAllSprite();
-
       loadBmp("romdisk/title.png", 2);
-
-      blitBMPImageToScreen(2, 0, 0, 320, 240, 0, 0, 320, 240);
-
-      present_frame();
-      while (keyAction1 == 0 && keyQuit == 0)
-      {
-        checkController();
-      }
-      while (keyAction1 == 1 && keyQuit == 0)
-      {
-        checkController();
-      }
-
+      wait_phase = 0;
+    }
+    blitBMPImageToScreen(2, 0, 0, 320, 240, 0, 0, 320, 240);
+    present_frame();
+    checkController();
+    if (wait_phase == 0)
+    {
+      if (keyAction1 == 1)
+        wait_phase = 1;
+    }
+    else if (keyAction1 == 0)
+    {
       gbl_evt = EVT_NULL;
       initPlayer();
       initLevel(currentLevel);
     }
-    else if (gbl_evt == EVT_NULL)
+    if (keyQuit == 1)
+      g_quit = true;
+    return;
+  }
+
+  /* ---- LOSE LIFE animation ------------------------------------- */
+  if (gbl_evt == EVT_LOOSE_LIFE)
+  {
+    if (entering)
     {
-      while (keyAction4 == 1)
-      {
-        pause = 1;
-        checkController();
-      }
-
-      while (pause == 1)
-      {
-        checkController();
-        if (keyAction4 == 1)
-        {
-          while (keyAction4 == 1)
-          {
-            checkController();
-          }
-          pause = 0;
-        }
-      }
-
-      sound_play(kSound_InGame, -1);
-
-      int old_score = player.score;
+      anim_cpt = 0;
+      sound_play(kSound_Ough, 0);   /* player got touched */
+    }
+    if (anim_cpt != 70)
+    {
       showFond(currentLevel);
-      if (player.bonus_protection == 1)
-      {
-        if (player.bonus_protection_timer == -1)
-        {
-          blitBMPImageToScreen(1, 231, 123, 43, 43, player.posx - (5), player.posy - (5), 43, 43);
-        }
-        else
-        {
-          if (gbl_timer % 2 == 0)
-          {
-            blitBMPImageToScreen(1, 231, 123, 43, 43, player.posx - (5), player.posy - (5), 43, 43);
-          }
-        }
-      }
-
-      for (size_t i = 0; i < MAX_PLATFORMS; i++)
-      {
-        showPlatform(i);
-      }
       for (size_t i = 0; i < MAX_LADDER; i++)
-      {
         showLadder(i);
-      }
-      updatePlayer();
-      for (size_t i = 0; i < MAX_SHOOT; i++)
-      {
-        updateShoot(i);
-        showShoot(i);
-      }
-      nbBall = 0;
       for (size_t i = 0; i < MAX_BALL; i++)
-      {
-        nbBall += ball[i].active;
-
-        if ((onetwo == 0) || (onetwo == 2) || (onetwo == 4))
-          updateBalls(i);
-
-        if ((player.bonus_freeze > 0) && (player.bonus_freeze < 81))
-        {
-          if (gbl_timer % 2 == 0)
-            showBall(i);
-        }
-        else
-        {
-          showBall(i);
-        }
-      }
-      for (size_t i = 0; i < MAX_BONUS; i++)
-      {
-        updateBonus(i);
-        showBonus(i);
-      }
-      if (nbBall == 0)
-      {
-        gbl_evt = EVT_NEXT_LEVEL;
-      }
+        showBall(i);
+      for (size_t i = 0; i < MAX_PLATFORMS; i++)
+        showPlatform(i);
       showPlayer();
-      for (size_t i = 0; i < MAX_OBJECTS; i++)
+      if (anim_cpt > 20)
+        player.anim_courante = ANIM_DEAD;
+      if ((anim_cpt > 20) && (anim_cpt < 40))
+        player.posy--;
+      if (anim_cpt > 40)
       {
-        showObject(i);
+        player.posy++;
+        player.posx++;
       }
-      for (size_t i = 0; i < player.nblive; i++)
-      {
-        if (i < 3)
-        {
-          blitBMPImageToScreen(1, 179, 191, 18, 18, (10 + i * 20), 214, 18, 18);
-        }
-      }
-      char chaine[10];
-      sprintf(chaine, "%d", player.score);
-      blitBMPImageToScreen(1, 242, 65, 38, 11, (110 + 20), 210, 38, 11); // Affiche SCORE:
-      showScore(chaine, 170, 209);
-      sprintf(chaine, "%d", currentLevel);
-      blitBMPImageToScreen(1, 99, 44, 36, 14, 130, 224, 36, 14); // Affiche LEVEL:
-      showScore(chaine, 170, 224);
-      sprintf(chaine, "%d", chrono);
-
-      sprintf(debug, "%s", "");
-      if ((old_score < 600) && (player.score >= 600))
-      {
-        createObject(OBJ_1UP, player.posx, player.posy, 0);
-        player.nblive++;
-      }
-      if ((old_score < 1500) && (player.score >= 1500))
-      {
-        createObject(OBJ_1UP, player.posx, player.posy, 0);
-        player.nblive++;
-      }
-      if ((old_score < 5000) && (player.score >= 5000))
-      {
-        createObject(OBJ_1UP, player.posx, player.posy, 0);
-        player.nblive++;
-      }
-      if (gbl_timer == 1)
-        chrono--;
-      if (chrono < 0)
-        chrono = 0;
+      anim_cpt++;
+      present_frame();
+      return;
     }
-    else if (gbl_evt == EVT_LOOSE_LIFE)
-    {
-      /* Animation de perte de vie ! */
-      int cpt = 0;
-      while (cpt != 70)
-      {
-        showFond(currentLevel);
-        for (size_t i = 0; i < MAX_LADDER; i++)
-        {
-          showLadder(i);
-        }
-        for (size_t i = 0; i < MAX_BALL; i++)
-        {
-          showBall(i);
-        }
-        for (size_t i = 0; i < MAX_PLATFORMS; i++)
-        {
-          showPlatform(i);
-        }
+    sound_clear(kSound_InGame, kSoundClear_Force);
+    releaseAllSprite();
+    reInitPlayer();
+    initLevel(currentLevel);
+    gbl_evt = EVT_NULL;
+    if (player.nblive <= 0)
+      gbl_evt = EVT_GAME_OVER;
+    return;
+  }
 
-        showPlayer();
-        if (cpt > 20)
-          player.anim_courante = ANIM_DEAD;
-        if ((cpt > 20) && (cpt < 40))
-          player.posy--;
-        if (cpt > 40)
-        {
-          player.posy++;
-          player.posx++;
-        }
-        cpt++;
-        present_frame();
-      }
-      sound_clear(kSound_InGame, kSoundClear_Force);
-      releaseAllSprite();
-      /* Réinitialiser d'abord le joueur avant les niveaux pour histoire de sprite ! */
-      reInitPlayer();
-      initLevel(currentLevel);
-      gbl_evt = EVT_NULL;
-      if (player.nblive <= 0)
-        gbl_evt = EVT_GAME_OVER;
-    }
-    else if (gbl_evt == EVT_NEXT_LEVEL)
+  /* ---- NEXT LEVEL screen --------------------------------------- */
+  if (gbl_evt == EVT_NEXT_LEVEL)
+  {
+    if (entering)
     {
       sound_clear(kSound_InGame, kSoundClear_Force);
       releaseAllSprite();
       sound_play(kSound_NextLevel, 0);
       if ((currentLevel % 2) == 0)
-      {
         loadBmp("romdisk/nextlevel1.png", 2);
-        blitBMPImageToScreen(2, 0, 0, 320, 240, 0, 0, 320, 240);
-      }
       else
-      {
         loadBmp("romdisk/nextlevel2.png", 2);
-        blitBMPImageToScreen(2, 0, 0, 320, 240, 0, 0, 320, 240);
-      }
+      wait_phase = 0;
+    }
+    blitBMPImageToScreen(2, 0, 0, 320, 240, 0, 0, 320, 240);
+    {
       char chaine[10];
       sprintf(chaine, "%d", player.score);
-      blitBMPImageToScreen(1, 242, 65, 38, 11, 110, 217, 38, 11); // Affiche SCORE:
+      blitBMPImageToScreen(1, 242, 65, 38, 11, 110, 217, 38, 11);
       showScore(chaine, 183, 217);
-
-      present_frame();
-
-      checkController();
-      while (keyAction1 == 0)
-      {
-        checkController();
-      }
-      while (keyAction1 == 1)
-      {
-        checkController();
-      }
-
+    }
+    present_frame();
+    checkController();
+    if (wait_phase == 0)
+    {
+      if (keyAction1 == 1)
+        wait_phase = 1;
+    }
+    else if (keyAction1 == 0)
+    {
       currentLevel++;
       if (currentLevel > MAX_LEVEL)
         currentLevel = 1;
@@ -414,67 +317,225 @@ game(void)
       gbl_evt = EVT_NULL;
       sound_clear(kSound_NextLevel, kSoundClear_Force);
     }
-    else if (gbl_evt == EVT_GAME_OVER)
+    if (keyQuit == 1)
+      g_quit = true;
+    return;
+  }
+
+  /* ---- GAME OVER ----------------------------------------------- */
+  if (gbl_evt == EVT_GAME_OVER)
+  {
+    if (entering)
     {
       sound_clear(kSound_InGame, kSoundClear_Force);
       sound_play(kSound_GameOver, 0);
       releaseAllSprite();
-      /* Animation de perte de gameOver ! */
-      int cpt = 0;
-      while (cpt < 230)
-      {
-        /* reaffiche le fond */
-        showFond(currentLevel);
-        /* anime le game over */
-        blitBMPImageToScreen(1, 8, 218, 130, 15, (320 - cpt), 100, 130, 15);
-        cpt += 3;
-        char chaine[10];
-        sprintf(chaine, "%d", player.score);
-        blitBMPImageToScreen(1, 242, 65, 38, 11, (110 + 20), 210, 38, 11); // Affiche SCORE:
-        showScore(chaine, (80 + 70 + 20), 209);
-        sprintf(chaine, "%d", currentLevel);
-        blitBMPImageToScreen(1, 99, 44, 36, 14, (110 + 20), 224, 36, 14); // Affiche LEVEL:
-        showScore(chaine, (80 + 70 + 20), 224);
-
-        present_frame();
-      }
-      while (keyAction1 == 0)
-      {
-        checkController();
-      }
-      while (keyAction1 == 1)
-      {
-        checkController();
-      }
+      anim_cpt = 0;
+      wait_phase = 0;
+#ifdef __EMSCRIPTEN__
+      /* arcade4ever score hook: the host page registers
+         window.onPangGameOver(score) to submit the final score. */
+      EM_ASM({
+        if (window.onPangGameOver) window.onPangGameOver($0);
+      }, player.score);
+#endif
+    }
+    if (anim_cpt < 230)
+    {
+      showFond(currentLevel);
+      blitBMPImageToScreen(1, 8, 218, 130, 15, (320 - anim_cpt), 100, 130, 15);
+      anim_cpt += 3;
+      char chaine[10];
+      sprintf(chaine, "%d", player.score);
+      blitBMPImageToScreen(1, 242, 65, 38, 11, (110 + 20), 210, 38, 11);
+      showScore(chaine, (80 + 70 + 20), 209);
+      sprintf(chaine, "%d", currentLevel);
+      blitBMPImageToScreen(1, 99, 44, 36, 14, (110 + 20), 224, 36, 14);
+      showScore(chaine, (80 + 70 + 20), 224);
+      present_frame();
+      return;
+    }
+    /* keep the final frame on screen while waiting for input */
+    present_frame();
+    checkController();
+    if (wait_phase == 0)
+    {
+      if (keyAction1 == 1)
+        wait_phase = 1;
+    }
+    else if (keyAction1 == 0)
+    {
       sound_clear(kSound_GameOver, kSoundClear_Force);
       initPlayer();
       initLevel(1);
       gbl_evt = EVT_TITLE;
       currentLevel = 1;
     }
-    if (fpsshow == 1)
-      showfps();
-    present_frame();
-    sound_clear(kSound_Shoot, kSoundClear_DontForce);
-    sound_clear(kSound_BallPop, kSoundClear_DontForce);
-    onetwo++;
-    if (onetwo > 5)
-      onetwo = 0;
-    gbl_timer++;
-    if (gbl_timer == 51)
-      gbl_timer = 1;
+    if (keyQuit == 1)
+      g_quit = true;
+    return;
+  }
 
+  /* ---- EVT_NULL: one frame of gameplay ------------------------- */
+  /* Pause toggle on the rising edge of keyAction4 (n / p). */
+  if ((keyAction4 == 1) && (pause_key_prev == 0))
+    pause = !pause;
+  pause_key_prev = keyAction4;
+  if (pause == 1)
+  {
+    present_frame();
     checkController();
     if (keyQuit == 1)
       g_quit = true;
+    return;
   }
+
+  sound_play(kSound_InGame, -1);
+
+  int old_score = player.score;
+  showFond(currentLevel);
+  if (player.bonus_protection == 1)
+  {
+    if (player.bonus_protection_timer == -1)
+    {
+      blitBMPImageToScreen(1, 231, 123, 43, 43, player.posx - (5), player.posy - (5), 43, 43);
+    }
+    else
+    {
+      if (gbl_timer % 2 == 0)
+      {
+        blitBMPImageToScreen(1, 231, 123, 43, 43, player.posx - (5), player.posy - (5), 43, 43);
+      }
+    }
+  }
+
+  for (size_t i = 0; i < MAX_PLATFORMS; i++)
+    showPlatform(i);
+  for (size_t i = 0; i < MAX_LADDER; i++)
+    showLadder(i);
+  updatePlayer();
+  for (size_t i = 0; i < MAX_SHOOT; i++)
+  {
+    updateShoot(i);
+    showShoot(i);
+  }
+  nbBall = 0;
+  for (size_t i = 0; i < MAX_BALL; i++)
+  {
+    nbBall += ball[i].active;
+    if ((onetwo == 0) || (onetwo == 2) || (onetwo == 4))
+      updateBalls(i);
+    if ((player.bonus_freeze > 0) && (player.bonus_freeze < 81))
+    {
+      if (gbl_timer % 2 == 0)
+        showBall(i);
+    }
+    else
+    {
+      showBall(i);
+    }
+  }
+  for (size_t i = 0; i < MAX_BONUS; i++)
+  {
+    updateBonus(i);
+    showBonus(i);
+  }
+  if (nbBall == 0)
+    gbl_evt = EVT_NEXT_LEVEL;
+  showPlayer();
+  for (size_t i = 0; i < MAX_OBJECTS; i++)
+    showObject(i);
+  for (size_t i = 0; i < player.nblive; i++)
+  {
+    if (i < 3)
+      blitBMPImageToScreen(1, 179, 191, 18, 18, (10 + i * 20), 214, 18, 18);
+  }
+  /* remaining micro-ball tolerance: one yellow dot per stingable hit */
+  for (int k = 0; k < 5 - player.micro_hits; k++)
+  {
+    SDL_Rect mdot = { 12 + k * 8, 234, 5, 4 };
+    SDL_FillRect(screen, &mdot, SDL_MapRGB(screen->format, 0xfb, 0xfb, 0x8b));
+  }
+  char chaine[10];
+  sprintf(chaine, "%d", player.score);
+  blitBMPImageToScreen(1, 242, 65, 38, 11, (110 + 20), 210, 38, 11);
+  showScore(chaine, 170, 209);
+  sprintf(chaine, "%d", currentLevel);
+  blitBMPImageToScreen(1, 99, 44, 36, 14, 130, 224, 36, 14);
+  showScore(chaine, 170, 224);
+  sprintf(chaine, "%d", chrono);
+
+  sprintf(debug, "%s", "");
+  if ((old_score < 600) && (player.score >= 600))
+  {
+    createObject(OBJ_1UP, player.posx, player.posy, 0);
+    player.nblive++;
+  }
+  if ((old_score < 1500) && (player.score >= 1500))
+  {
+    createObject(OBJ_1UP, player.posx, player.posy, 0);
+    player.nblive++;
+  }
+  if ((old_score < 5000) && (player.score >= 5000))
+  {
+    createObject(OBJ_1UP, player.posx, player.posy, 0);
+    player.nblive++;
+  }
+  if (gbl_timer == 1)
+    chrono--;
+  if (chrono < 0)
+    chrono = 0;
+
+  /* common per-frame tail */
+  if (fpsshow == 1)
+    showfps();
+  present_frame();
+  sound_clear(kSound_Shoot, kSoundClear_DontForce);
+  sound_clear(kSound_BallPop, kSoundClear_DontForce);
+  sound_clear(kSound_Ough, kSoundClear_DontForce);   /* release channel so the next hit plays again */
+  onetwo++;
+  if (onetwo > 5)
+    onetwo = 0;
+  gbl_timer++;
+  if (gbl_timer == 51)
+    gbl_timer = 1;
+  checkController();
+  if (keyQuit == 1)
+    g_quit = true;
 }
+
+#ifdef __EMSCRIPTEN__
+static void
+emscripten_frame(void)
+{
+  if (g_quit)
+  {
+    emscripten_cancel_main_loop();
+    sound_deinit();
+    return;
+  }
+  game_frame();
+}
+#endif
 
 int
 main(void)
 {
-  game();
+  game_init();
+
+#ifdef __EMSCRIPTEN__
+  /* Fixed 60 fps via the setTimeout path: the game's speed is tied to its
+   * frame rate (no delta timing), so requestAnimationFrame would run it at
+   * display refresh (120 Hz displays → double speed). simulate_infinite_loop=0:
+   * main() returns cleanly and the loop keeps running (EXIT_RUNTIME=0);
+   * atexit(SDL_Quit) is guarded out under __EMSCRIPTEN__ so the return does
+   * not tear down the renderer. */
+  emscripten_set_main_loop(emscripten_frame, 60, 0);
+#else
+  while (!g_quit)
+    game_frame();
   sound_deinit();
+#endif
 
   return 0;
 }

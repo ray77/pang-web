@@ -1,3 +1,19 @@
+# ▶ Play Pang in your browser
+
+**This fork adds a browser version** of the classic Pang (Buster Bros.) clone —
+compiled to WebAssembly with Emscripten, running straight in the page at 60 fps
+with sound. No install, no plugin.
+
+- **Play it now:** [arcade4ever.net](https://arcade4ever.net/games/pang/index.html) (free, online leaderboard on the site)
+- **Build it yourself:** [`src/build_web.sh`](src/build_web.sh) — the whole web recipe
+- Arrow keys are read twice over (keysym **and** raw scancode), which is what
+  fixed dead arrows in Safari; a key probe ships in the page (`?keys`)
+
+*Keywords: Pang browser game, Buster Bros online, Emscripten SDL2 game port,
+Pang WebAssembly.*
+
+---
+
 # Pang for Linux!
 
 <p align="center">
